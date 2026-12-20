@@ -111,6 +111,9 @@ final class MPVBackend: PlayerBackend {
     // long pause) refreshes the stream instead of finishing the video.
     // Kept outside stop()/load() resets, so it still sees the EOF after a refresh.
     private var earlyEOFDetector = EarlyEOFDetector()
+    #if DEBUG
+    private var debugDidSimulateEarlyEOF = false  // TEMP debug, see "time-pos"
+    #endif
 
     // Periodic playback stats logging so exported user logs can diagnose
     // stuttering / cache starvation remotely (GitHub #947/#949)
@@ -1645,6 +1648,18 @@ extension MPVBackend: MPVClientDelegate {
                 currentTime = time
                 renderView?.updateTimePosition(time)
                 delegate?.backend(self, didUpdateTime: time)
+                #if DEBUG
+                // TEMP debug: launch with `-debugSimulateEarlyEOFAt <seconds>` to fake an
+                // expired stream URL once at that position (early EOF test on a device).
+                let simulateAt = UserDefaults.standard.double(forKey: "debugSimulateEarlyEOFAt")
+                if simulateAt > 0, !debugDidSimulateEarlyEOF, !isInitialLoading, time >= simulateAt {
+                    debugDidSimulateEarlyEOF = true
+                    LoggingService.shared.logMPV("MPV: DEBUG simulating early EOF at \(Int(time))s")
+                    mpvClient?.pause()
+                    hasReachedEOF = true
+                    handleEOF()
+                }
+                #endif
                 // Ready state is now handled by handleFirstFrameRendered()
             }
 

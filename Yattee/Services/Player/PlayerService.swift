@@ -472,6 +472,7 @@ final class PlayerService {
 
             // Create or switch backend if needed
             let backend = try await ensureBackend(type: backendType)
+            LoggingService.shared.logPlayer("TEMP debug: backend ready")  // TEMP debug
 
             // If we're going to seek after load, tell the backend to defer ready callbacks
             // until the seek completes. This prevents showing a flash of the video at position 0
@@ -503,20 +504,24 @@ final class PlayerService {
             // Pass EDL setting (MPV-specific: combines video+audio into single virtual file for unified caching)
             let useEDL = settingsManager?.mpvUseEDLStreams ?? true
             try await backend.load(stream: selectedStream, audioStream: selectedAudioStream, autoplay: false, useEDL: useEDL)
+            LoggingService.shared.logPlayer("TEMP debug: backend.load done")  // TEMP debug
 
             // Check for cancellation after stream load completes
             try Task.checkCancellation()
 
             if seekTime > 0 {
                 await backend.seek(to: seekTime, showLoading: false)
+                LoggingService.shared.logPlayer("TEMP debug: seek done")  // TEMP debug
             }
 
             // Wait for player sheet animation to complete before starting playback
             await navigationCoordinator?.waitForPlayerSheetAnimation()
+            LoggingService.shared.logPlayer("TEMP debug: sheet animation done")  // TEMP debug
 
             // Wait for SponsorBlock segments (started earlier in parallel with stream loading)
             // This ensures we have segments before playback starts, so intro skips can show loading
             await sponsorBlockTask?.value
+            LoggingService.shared.logPlayer("TEMP debug: sponsorBlock done")  // TEMP debug
 
             // Resolve chapters after SponsorBlock segments are available
             // Uses hierarchy: SponsorBlock chapters > description parsing
@@ -1336,6 +1341,7 @@ final class PlayerService {
         do {
             // Fetch fresh streams
             let (_, streams, captions) = try await fetchVideoStreamsAndCaptions(for: video)
+            LoggingService.shared.logPlayer("TEMP debug: refresh fetched streams")  // TEMP debug
 
             guard !streams.isEmpty else {
                 throw APIError.noStreams

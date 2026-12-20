@@ -1654,11 +1654,11 @@ extension MPVBackend: MPVClientDelegate {
                 // expired stream URL once at that position (early EOF test on a device).
                 let simulateAt = UserDefaults.standard.double(forKey: "debugSimulateEarlyEOFAt")
                 // Only fire where the detector refreshes, so the fake EOF can't complete the video.
-                let canRefresh = !loadedStreamIsLive && duration > 0 && time < duration - EarlyEOFDetector.tolerance
+                let canRefresh = earlyEOFDetector.canRefresh(position: time, duration: duration, isLive: loadedStreamIsLive)
                 if simulateAt > 0, !debugDidSimulateEarlyEOF, !isInitialLoading, time >= simulateAt, !canRefresh,
                    !debugLoggedIneligibleEarlyEOF {
                     debugLoggedIneligibleEarlyEOF = true
-                    LoggingService.shared.logMPV("MPV: DEBUG early EOF not simulated: live or too close to the end, use a longer non-live video")
+                    LoggingService.shared.logMPV("MPV: DEBUG early EOF not simulated: live, too close to the end or right after another early EOF")
                 }
                 if simulateAt > 0, !debugDidSimulateEarlyEOF, !isInitialLoading, time >= simulateAt, canRefresh {
                     debugDidSimulateEarlyEOF = true

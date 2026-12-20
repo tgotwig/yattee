@@ -113,6 +113,7 @@ final class MPVBackend: PlayerBackend {
     private var earlyEOFDetector = EarlyEOFDetector()
     #if DEBUG
     private var debugDidSimulateEarlyEOF = false  // TEMP debug, see "time-pos"
+    private var debugLoggedIneligibleEarlyEOF = false  // TEMP debug, see "time-pos"
     #endif
 
     // Periodic playback stats logging so exported user logs can diagnose
@@ -1652,7 +1653,14 @@ extension MPVBackend: MPVClientDelegate {
                 // TEMP debug: launch with `-debugSimulateEarlyEOFAt <seconds>` to fake an
                 // expired stream URL once at that position (early EOF test on a device).
                 let simulateAt = UserDefaults.standard.double(forKey: "debugSimulateEarlyEOFAt")
-                if simulateAt > 0, !debugDidSimulateEarlyEOF, !isInitialLoading, time >= simulateAt {
+                // Only fire where the detector refreshes, so the fake EOF can't complete the video.
+                let canRefresh = !loadedStreamIsLive && duration > 0 && time < duration - EarlyEOFDetector.tolerance
+                if simulateAt > 0, !debugDidSimulateEarlyEOF, !isInitialLoading, time >= simulateAt, !canRefresh,
+                   !debugLoggedIneligibleEarlyEOF {
+                    debugLoggedIneligibleEarlyEOF = true
+                    LoggingService.shared.logMPV("MPV: DEBUG early EOF not simulated: live or too close to the end, use a longer non-live video")
+                }
+                if simulateAt > 0, !debugDidSimulateEarlyEOF, !isInitialLoading, time >= simulateAt, canRefresh {
                     debugDidSimulateEarlyEOF = true
                     LoggingService.shared.logMPV("MPV: DEBUG simulating early EOF at \(Int(time))s")
                     mpvClient?.pause()

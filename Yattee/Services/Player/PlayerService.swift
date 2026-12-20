@@ -511,7 +511,7 @@ final class PlayerService {
 
             if seekTime > 0 {
                 await backend.seek(to: seekTime, showLoading: false)
-                LoggingService.shared.logPlayer("TEMP debug: seek done")  // TEMP debug
+                LoggingService.shared.logPlayer("TEMP debug: seek command submitted")  // TEMP debug
             }
 
             // Wait for player sheet animation to complete before starting playback

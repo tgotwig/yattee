@@ -1343,6 +1343,12 @@ final class PlayerService {
             let (_, streams, captions) = try await fetchVideoStreamsAndCaptions(for: video)
             LoggingService.shared.logPlayer("TEMP debug: refresh fetched streams")  // TEMP debug
 
+            // Another video may have been opened while the streams were fetched.
+            guard state.currentVideo?.id == video.id, loadingVideoID == nil else {
+                LoggingService.shared.logPlayer("Dropping stream refresh: another video was opened meanwhile")
+                return
+            }
+
             guard !streams.isEmpty else {
                 throw APIError.noStreams
             }
@@ -3140,6 +3146,13 @@ extension PlayerService: PlayerBackendDelegate {
 
     func backend(_ backend: any PlayerBackend, didRequestStreamRefresh atTime: TimeInterval?) {
         LoggingService.shared.logPlayer("Stream refresh requested at time: \(atTime ?? -1)")
+
+        // A new video is loading, so the request comes from the previous video's
+        // stream: refreshing would load the new video at the old video's position.
+        guard loadingVideoID == nil else {
+            LoggingService.shared.logPlayer("Ignoring stream refresh: a new video is loading")
+            return
+        }
 
         Task {
             await refreshStreamsAndResume(atTime: atTime)

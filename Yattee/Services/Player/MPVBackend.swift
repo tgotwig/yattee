@@ -107,6 +107,11 @@ final class MPVBackend: PlayerBackend {
     private let bufferStallTimeout: TimeInterval = 30  // Trigger refresh after 30 seconds of stall
     private var bufferStallCheckTask: Task<Void, Never>?
 
+    // Early EOF detection - an EOF well before the end (e.g. expired stream URL after a
+    // long pause) refreshes the stream instead of finishing the video.
+    // Kept outside stop()/load() resets, so it still sees the EOF after a refresh.
+    private var earlyEOFDetector = EarlyEOFDetector()
+
     // Periodic playback stats logging so exported user logs can diagnose
     // stuttering / cache starvation remotely (GitHub #947/#949)
     private var playbackStatsTask: Task<Void, Never>?
@@ -1684,9 +1689,7 @@ extension MPVBackend: MPVClientDelegate {
                 hasReachedEOF = eofReached
                 if eofReached {
                     LoggingService.shared.debug("MPV: EOF reached", category: .mpv)
-                    isPlaying = false
-                    delegate?.backend(self, didChangeState: .ended)
-                    delegate?.backendDidFinishPlaying(self)
+                    handleEOF()
                 }
             }
 
@@ -2001,9 +2004,7 @@ extension MPVBackend: MPVClientDelegate {
         switch reason {
         case .eof:
             LoggingService.shared.debug("MPV: End of file", category: .mpv)
-            isPlaying = false
-            delegate?.backend(self, didChangeState: .ended)
-            delegate?.backendDidFinishPlaying(self)
+            handleEOF()
 
         case .error:
             // During initial loading, error handling is done in waitForReady() / loadWithRetry()
@@ -2036,6 +2037,26 @@ extension MPVBackend: MPVClientDelegate {
         default:
             break
         }
+    }
+
+    /// Finishes the video at EOF, or refreshes the stream when the EOF came too early.
+    ///
+    /// After a long pause the stream URL may have expired: mpv plays the buffered part,
+    /// fails to load more and reports EOF (with keep-open=yes as eof-reached, not as an
+    /// error). Finishing then would mark the video as watched and skip to the next one.
+    private func handleEOF() {
+        let position = currentTime
+        let isLive = currentStream?.isLive ?? false
+
+        if earlyEOFDetector.shouldRefresh(position: position, duration: duration, isLive: isLive) {
+            LoggingService.shared.logMPV("MPV: EOF at \(Int(position))s of \(Int(duration))s is too early (stream URL probably expired), requesting stream refresh")
+            delegate?.backend(self, didRequestStreamRefresh: position)
+            return
+        }
+
+        isPlaying = false
+        delegate?.backend(self, didChangeState: .ended)
+        delegate?.backendDidFinishPlaying(self)
     }
 
     // MARK: - Buffer Stall Detection

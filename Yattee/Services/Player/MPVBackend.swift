@@ -456,6 +456,7 @@ final class MPVBackend: PlayerBackend {
         currentStream = stream
         retryCount = 0
         loadedStreamHasVideo = !stream.isAudioOnly
+        loadedStreamIsLive = stream.isLive
 
         // Reset retry state in UI
         delegate?.backend(self, didUpdateRetryState: 0, maxRetries: maxRetries, isRetrying: false, exhausted: false)
@@ -795,6 +796,7 @@ final class MPVBackend: PlayerBackend {
         bufferedTime = 0
         currentStream = nil
         loadedStreamHasVideo = false
+        loadedStreamIsLive = false
         resetHwdecFallbackTracking()
         #if os(tvOS)
         videoGamma = ""
@@ -1069,6 +1071,9 @@ final class MPVBackend: PlayerBackend {
     /// Whether the loaded stream has a video track to decode. (`currentStream`
     /// is only kept for retries and is cleared once loading succeeds.)
     private var loadedStreamHasVideo = false
+
+    /// Whether the loaded stream is live, for early EOF detection. (Same reason as above.)
+    private var loadedStreamIsLive = false
 
     #if os(iOS)
     private func scheduleBackgroundVideoDisable() {
@@ -2046,9 +2051,8 @@ extension MPVBackend: MPVClientDelegate {
     /// error). Finishing then would mark the video as watched and skip to the next one.
     private func handleEOF() {
         let position = currentTime
-        let isLive = currentStream?.isLive ?? false
 
-        if earlyEOFDetector.shouldRefresh(position: position, duration: duration, isLive: isLive) {
+        if earlyEOFDetector.shouldRefresh(position: position, duration: duration, isLive: loadedStreamIsLive) {
             LoggingService.shared.logMPV("MPV: EOF at \(Int(position))s of \(Int(duration))s is too early (stream URL probably expired), requesting stream refresh")
             delegate?.backend(self, didRequestStreamRefresh: position)
             return

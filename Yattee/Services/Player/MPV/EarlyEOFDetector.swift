@@ -27,15 +27,20 @@ struct EarlyEOFDetector: Sendable {
     /// (for example a duration that is reported too long), so it returns false then
     /// instead of refreshing forever.
     mutating func shouldRefresh(position: TimeInterval, duration: TimeInterval, isLive: Bool) -> Bool {
-        let isEarly = !isLive && duration > 0 && position < duration - Self.tolerance
-        let repeatsLastEarlyEOF = lastEarlyEOFPosition.map { abs($0 - position) < Self.tolerance } ?? false
-
-        if isEarly && !repeatsLastEarlyEOF {
+        if canRefresh(position: position, duration: duration, isLive: isLive) {
             lastEarlyEOFPosition = position
             return true
         }
 
         lastEarlyEOFPosition = nil
         return false
+    }
+
+    /// Returns whether an EOF at `position` would refresh the stream, without
+    /// changing any state.
+    func canRefresh(position: TimeInterval, duration: TimeInterval, isLive: Bool) -> Bool {
+        let isEarly = !isLive && duration > 0 && position < duration - Self.tolerance
+        let repeatsLastEarlyEOF = lastEarlyEOFPosition.map { abs($0 - position) < Self.tolerance } ?? false
+        return isEarly && !repeatsLastEarlyEOF
     }
 }

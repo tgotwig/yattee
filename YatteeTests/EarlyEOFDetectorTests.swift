@@ -52,6 +52,18 @@ struct EarlyEOFDetectorTests {
         #expect(detector.lastEarlyEOFPosition == nil)
     }
 
+    @Test("canRefresh answers like shouldRefresh without changing state")
+    func canRefreshDoesNotChangeState() {
+        var detector = EarlyEOFDetector()
+        #expect(detector.canRefresh(position: 300, duration: 1200, isLive: false))
+        #expect(detector.lastEarlyEOFPosition == nil)
+
+        let refresh = detector.shouldRefresh(position: 300, duration: 1200, isLive: false)
+        #expect(refresh)
+        #expect(!detector.canRefresh(position: 305, duration: 1200, isLive: false))
+        #expect(detector.lastEarlyEOFPosition == 300)
+    }
+
     @Test("A later early EOF at another position refreshes again")
     func laterEarlyEOFRefreshesAgain() {
         var detector = EarlyEOFDetector()

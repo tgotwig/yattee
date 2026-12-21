@@ -1654,11 +1654,15 @@ final class PlayerService {
         isLoadingOnlineStreams = true
         defer { isLoadingOnlineStreams = false }
 
+        // A reload during the fetch (also of the same video) owns the streams then
+        let generation = playbackGeneration
+
         do {
             let (_, streams, captions, storyboards) = try await fetchVideoStreamsAndCaptionsAndStoryboards(for: video)
 
-            // Bail if the user moved on to another video while we were fetching
-            guard state.currentVideo?.id == video.id else { return }
+            // Bail if the user moved on to another video, or reloaded this one, while we
+            // were fetching: originalStreams is only cached for the current playback
+            guard state.currentVideo?.id == video.id, playbackGeneration == generation else { return }
 
             // Combine downloaded streams with online streams (downloaded first)
             let combined = downloadedStreams + streams

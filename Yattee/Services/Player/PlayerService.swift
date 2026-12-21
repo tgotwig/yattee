@@ -158,10 +158,10 @@ final class PlayerService {
     /// cannot tell apart.
     private var playbackGeneration = 0
 
-    /// Video whose stream the backend's early EOF history belongs to. Tracked here
-    /// because `play()` can not compare against `state.currentVideo`: `openVideo`
-    /// sets the new video there before `play()` runs.
-    private var earlyEOFHistoryVideoID: VideoID?
+    /// Video whose stream the backend has loaded, which is also the video its early
+    /// EOF history belongs to. Tracked here because `state.currentVideo` can not tell:
+    /// `openVideo` sets the new video there before `play()` loads it.
+    private var loadedVideoID: VideoID?
 
     /// Current playback task - cancelled when video is closed or new video is opened.
     private var currentPlayTask: Task<Void, Never>?
@@ -518,10 +518,10 @@ final class PlayerService {
 
             // An early EOF of another video must not count as a repeat for this one.
             // A stream refresh loads the same video and keeps the history.
-            if earlyEOFHistoryVideoID != video.id, let mpvBackend = backend as? MPVBackend {
+            if loadedVideoID != video.id, let mpvBackend = backend as? MPVBackend {
                 mpvBackend.resetEarlyEOFHistory()
             }
-            earlyEOFHistoryVideoID = video.id
+            loadedVideoID = video.id
 
             // Check for cancellation after stream load completes
             try Task.checkCancellation()
@@ -1323,6 +1323,13 @@ final class PlayerService {
     /// `generation` is the `playbackGeneration` at the time of the request: when it
     /// changed, a newer load or a stop replaced the playback that asked for the refresh.
     private func refreshStreamsAndResume(atTime resumeTime: TimeInterval?, generation: Int) async {
+        // A newer play() ran before this task: don't touch its video or retry budget
+        guard playbackGeneration == generation else {
+            LoggingService.shared.logPlayer("Dropping stream refresh: playback changed before it started")
+            discardEarlyEOFHistory()
+            return
+        }
+
         guard let video = state.currentVideo else {
             LoggingService.shared.logPlayerError("Cannot refresh streams: no current video")
             return
@@ -1366,6 +1373,7 @@ final class PlayerService {
             // request: resuming would undo it with the old position.
             guard playbackGeneration == generation else {
                 LoggingService.shared.logPlayer("Dropping stream refresh: playback changed meanwhile")
+                discardEarlyEOFHistory()
                 return
             }
 
@@ -1413,6 +1421,13 @@ final class PlayerService {
             )
 
         } catch {
+            // The failure belongs to a playback that is gone: don't fail or warn the current one
+            guard playbackGeneration == generation else {
+                LoggingService.shared.logPlayer("Dropping failed stream refresh: playback changed meanwhile")
+                discardEarlyEOFHistory()
+                return
+            }
+
             LoggingService.shared.logPlayerError("Stream refresh failed", error: error)
 
             // If still under max attempts, the next error will trigger another refresh
@@ -1429,6 +1444,13 @@ final class PlayerService {
                 state.setPlaybackState(.failed(error))
             }
         }
+    }
+
+    /// Forgets the backend's last early EOF when its refresh was rejected or dropped.
+    /// Otherwise a later EOF near it counts as a repeat and finishes the video,
+    /// although no refresh was tried.
+    private func discardEarlyEOFHistory() {
+        (currentBackend as? MPVBackend)?.resetEarlyEOFHistory()
     }
 
     /// Finds a stream matching the preferred stream's quality, or the best available alternative.
@@ -2979,7 +3001,7 @@ final class PlayerService {
     private func cleanup() {
         // Whatever was playing is gone from here on
         playbackGeneration += 1
-        earlyEOFHistoryVideoID = nil
+        loadedVideoID = nil
 
         // Clean up temp subtitle files for current video
         if let currentVideo = state.currentVideo {
@@ -3176,10 +3198,12 @@ extension PlayerService: PlayerBackendDelegate {
     func backend(_ backend: any PlayerBackend, didRequestStreamRefresh atTime: TimeInterval?) {
         LoggingService.shared.logPlayer("Stream refresh requested at time: \(atTime ?? -1)")
 
-        // A new video is loading, so the request comes from the previous video's
-        // stream: refreshing would load the new video at the old video's position.
-        guard loadingVideoID == nil else {
-            LoggingService.shared.logPlayer("Ignoring stream refresh: a new video is loading")
+        // The request must come from the current video's stream. While a new video is
+        // opened or loading, the backend still has the previous one: refreshing would
+        // load the new video at the old video's position.
+        guard loadingVideoID == nil, let loadedVideoID, loadedVideoID == state.currentVideo?.id else {
+            LoggingService.shared.logPlayer("Ignoring stream refresh: it is not from the current video's stream")
+            discardEarlyEOFHistory()
             return
         }
 

@@ -1329,6 +1329,9 @@ final class PlayerService {
 
         LoggingService.shared.logPlayer("Refreshing streams (attempt \(streamRefreshAttempts)/\(maxStreamRefreshAttempts))")
 
+        // A load or teardown during the fetch makes this refresh stale
+        let generation = playbackGeneration
+
         // Show toast that refresh is starting
         toastManager?.show(
             category: .playerStatus,
@@ -1343,9 +1346,10 @@ final class PlayerService {
             let (_, streams, captions) = try await fetchVideoStreamsAndCaptions(for: video)
             LoggingService.shared.logPlayer("TEMP debug: refresh fetched streams")  // TEMP debug
 
-            // Another video may have been opened while the streams were fetched.
-            guard state.currentVideo?.id == video.id, loadingVideoID == nil else {
-                LoggingService.shared.logPlayer("Dropping stream refresh: another video was opened meanwhile")
+            // Another load (also of the same video) or a stop happened while the
+            // streams were fetched: resuming would undo it with the old position.
+            guard playbackGeneration == generation else {
+                LoggingService.shared.logPlayer("Dropping stream refresh: playback changed meanwhile")
                 return
             }
 
@@ -2123,10 +2127,14 @@ final class PlayerService {
 
         // Fetch full video details, streams, captions, and storyboards in a single API call
         // (for Invidious, this is a single request; for other backends, calls are made in parallel)
+        let generation = playbackGeneration
         let result = try await contentService.videoWithStreamsAndCaptionsAndStoryboards(id: video.id.videoID, instance: instance)
 
-        // Store original (unproxied) streams so we can re-apply proxy when settings change
-        self.originalStreams = result.streams
+        // Store original (unproxied) streams so we can re-apply proxy when settings change,
+        // unless another playback took over during the fetch and owns the cache now
+        if playbackGeneration == generation {
+            self.originalStreams = result.streams
+        }
 
         // Apply proxy URL rewriting for instances that support it
         let streams = await InvidiousAPI.proxyStreamsIfNeeded(result.streams, instance: instance)

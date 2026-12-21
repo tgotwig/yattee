@@ -1315,7 +1315,9 @@ final class PlayerService {
 
     /// Refreshes stream URLs and resumes playback at the specified time.
     /// Called when mid-playback failure is detected (e.g., expired stream URLs).
-    private func refreshStreamsAndResume(atTime resumeTime: TimeInterval?) async {
+    /// `generation` is the `playbackGeneration` at the time of the request: when it
+    /// changed, a newer load or a stop replaced the playback that asked for the refresh.
+    private func refreshStreamsAndResume(atTime resumeTime: TimeInterval?, generation: Int) async {
         guard let video = state.currentVideo else {
             LoggingService.shared.logPlayerError("Cannot refresh streams: no current video")
             return
@@ -1341,9 +1343,6 @@ final class PlayerService {
 
         LoggingService.shared.logPlayer("Refreshing streams (attempt \(streamRefreshAttempts)/\(maxStreamRefreshAttempts))")
 
-        // A load or teardown during the fetch makes this refresh stale
-        let generation = playbackGeneration
-
         // Show toast that refresh is starting
         toastManager?.show(
             category: .playerStatus,
@@ -1358,8 +1357,8 @@ final class PlayerService {
             let (_, streams, captions) = try await fetchVideoStreamsAndCaptions(for: video)
             LoggingService.shared.logPlayer("TEMP debug: refresh fetched streams")  // TEMP debug
 
-            // Another load (also of the same video) or a stop happened while the
-            // streams were fetched: resuming would undo it with the old position.
+            // Another load (also of the same video) or a stop happened since the
+            // request: resuming would undo it with the old position.
             guard playbackGeneration == generation else {
                 LoggingService.shared.logPlayer("Dropping stream refresh: playback changed meanwhile")
                 return
@@ -3175,8 +3174,11 @@ extension PlayerService: PlayerBackendDelegate {
             return
         }
 
+        // Captured now, not in the task: an openVideo before the task runs would
+        // otherwise hand the new video's generation to the old video's refresh
+        let generation = playbackGeneration
         Task {
-            await refreshStreamsAndResume(atTime: atTime)
+            await refreshStreamsAndResume(atTime: atTime, generation: generation)
         }
     }
 

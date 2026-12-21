@@ -169,11 +169,6 @@ final class PlayerService {
     /// Video ID that we're currently loading - used to ignore stale time updates from previous video.
     private var loadingVideoID: VideoID?
 
-    #if DEBUG
-    /// TEMP debug: the early EOF switch in MPVBackend waits while a load would reject its refresh.
-    var debugIsLoadingVideo: Bool { loadingVideoID != nil }
-    #endif
-
     /// Counter for stream refresh attempts to prevent infinite refresh loops.
     private var streamRefreshAttempts = 0
     private let maxStreamRefreshAttempts = 2
@@ -482,7 +477,6 @@ final class PlayerService {
 
             // Create or switch backend if needed
             let backend = try await ensureBackend(type: backendType)
-            LoggingService.shared.logPlayer("TEMP debug: backend ready")  // TEMP debug
 
             // If we're going to seek after load, tell the backend to defer ready callbacks
             // until the seek completes. This prevents showing a flash of the video at position 0
@@ -514,7 +508,6 @@ final class PlayerService {
             // Pass EDL setting (MPV-specific: combines video+audio into single virtual file for unified caching)
             let useEDL = settingsManager?.mpvUseEDLStreams ?? true
             try await backend.load(stream: selectedStream, audioStream: selectedAudioStream, autoplay: false, useEDL: useEDL)
-            LoggingService.shared.logPlayer("TEMP debug: backend.load done")  // TEMP debug
 
             // An early EOF of another video must not count as a repeat for this one.
             // A stream refresh loads the same video and keeps the history.
@@ -528,17 +521,14 @@ final class PlayerService {
 
             if seekTime > 0 {
                 await backend.seek(to: seekTime, showLoading: false)
-                LoggingService.shared.logPlayer("TEMP debug: seek command submitted")  // TEMP debug
             }
 
             // Wait for player sheet animation to complete before starting playback
             await navigationCoordinator?.waitForPlayerSheetAnimation()
-            LoggingService.shared.logPlayer("TEMP debug: sheet animation done")  // TEMP debug
 
             // Wait for SponsorBlock segments (started earlier in parallel with stream loading)
             // This ensures we have segments before playback starts, so intro skips can show loading
             await sponsorBlockTask?.value
-            LoggingService.shared.logPlayer("TEMP debug: sponsorBlock done")  // TEMP debug
 
             // Resolve chapters after SponsorBlock segments are available
             // Uses hierarchy: SponsorBlock chapters > description parsing
@@ -1367,7 +1357,6 @@ final class PlayerService {
         do {
             // Fetch fresh streams
             let (_, streams, captions) = try await fetchVideoStreamsAndCaptions(for: video)
-            LoggingService.shared.logPlayer("TEMP debug: refresh fetched streams")  // TEMP debug
 
             // Another load (also of the same video) or a stop happened since the
             // request: resuming would undo it with the old position.

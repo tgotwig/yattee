@@ -111,10 +111,6 @@ final class MPVBackend: PlayerBackend {
     // long pause) refreshes the stream instead of finishing the video.
     // Kept outside stop()/load() resets, so it still sees the EOF after a refresh.
     private var earlyEOFDetector = EarlyEOFDetector()
-    #if DEBUG
-    private var debugDidSimulateEarlyEOF = false  // TEMP debug, see "time-pos"
-    private var debugLoggedIneligibleEarlyEOF = false  // TEMP debug, see "time-pos"
-    #endif
 
     // Periodic playback stats logging so exported user logs can diagnose
     // stuttering / cache starvation remotely (GitHub #947/#949)
@@ -1649,30 +1645,6 @@ extension MPVBackend: MPVClientDelegate {
                 currentTime = time
                 renderView?.updateTimePosition(time)
                 delegate?.backend(self, didUpdateTime: time)
-                #if DEBUG
-                // TEMP debug: launch with `-debugSimulateEarlyEOFAt <seconds>` to fake an
-                // expired stream URL once at that position (early EOF test on a device).
-                let simulateAt = UserDefaults.standard.double(forKey: "debugSimulateEarlyEOFAt")
-                // Only fire where the detector refreshes, so the fake EOF can't complete the video.
-                let canRefresh = earlyEOFDetector.canRefresh(position: time, duration: duration, isLive: loadedStreamIsLive)
-                // While PlayerService loads a video it rejects the refresh, and before play() has
-                // started playback (resume seek, buffer wait) a refresh would compete with that
-                // load, so stay armed until the video really plays.
-                let serviceIsLoading = (delegate as? PlayerService)?.debugIsLoadingVideo ?? false
-                let isReadyToSimulate = !isInitialLoading && !serviceIsLoading && isPlaying && !isSeeking
-                if simulateAt > 0, !debugDidSimulateEarlyEOF, isReadyToSimulate, time >= simulateAt, !canRefresh,
-                   !debugLoggedIneligibleEarlyEOF {
-                    debugLoggedIneligibleEarlyEOF = true
-                    LoggingService.shared.logMPV("MPV: DEBUG early EOF not simulated: live, too close to the end or right after another early EOF")
-                }
-                if simulateAt > 0, !debugDidSimulateEarlyEOF, isReadyToSimulate, time >= simulateAt, canRefresh {
-                    debugDidSimulateEarlyEOF = true
-                    LoggingService.shared.logMPV("MPV: DEBUG simulating early EOF at \(Int(time))s")
-                    mpvClient?.pause()
-                    hasReachedEOF = true
-                    handleEOF()
-                }
-                #endif
                 // Ready state is now handled by handleFirstFrameRendered()
             }
 
@@ -2072,7 +2044,7 @@ extension MPVBackend: MPVClientDelegate {
         }
     }
 
-    /// Forgets the last early EOF, so a new video starts without a repeat from the old one.
+    /// Forgets the last early EOF: when another video loads, or when its refresh was rejected.
     func resetEarlyEOFHistory() {
         earlyEOFDetector.reset()
     }

@@ -158,6 +158,11 @@ final class PlayerService {
     /// cannot tell apart.
     private var playbackGeneration = 0
 
+    /// Video whose stream the backend's early EOF history belongs to. Tracked here
+    /// because `play()` can not compare against `state.currentVideo`: `openVideo`
+    /// sets the new video there before `play()` runs.
+    private var earlyEOFHistoryVideoID: VideoID?
+
     /// Current playback task - cancelled when video is closed or new video is opened.
     private var currentPlayTask: Task<Void, Never>?
 
@@ -506,10 +511,12 @@ final class PlayerService {
             try await backend.load(stream: selectedStream, audioStream: selectedAudioStream, autoplay: false, useEDL: useEDL)
             LoggingService.shared.logPlayer("TEMP debug: backend.load done")  // TEMP debug
 
-            // An early EOF of the previous video must not count as a repeat for this one
-            if isNewVideo, let mpvBackend = backend as? MPVBackend {
+            // An early EOF of another video must not count as a repeat for this one.
+            // A stream refresh loads the same video and keeps the history.
+            if earlyEOFHistoryVideoID != video.id, let mpvBackend = backend as? MPVBackend {
                 mpvBackend.resetEarlyEOFHistory()
             }
+            earlyEOFHistoryVideoID = video.id
 
             // Check for cancellation after stream load completes
             try Task.checkCancellation()
@@ -2964,6 +2971,7 @@ final class PlayerService {
     private func cleanup() {
         // Whatever was playing is gone from here on
         playbackGeneration += 1
+        earlyEOFHistoryVideoID = nil
 
         // Clean up temp subtitle files for current video
         if let currentVideo = state.currentVideo {

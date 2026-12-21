@@ -169,6 +169,11 @@ final class PlayerService {
     /// Video ID that we're currently loading - used to ignore stale time updates from previous video.
     private var loadingVideoID: VideoID?
 
+    #if DEBUG
+    /// TEMP debug: the early EOF switch in MPVBackend waits while a load would reject its refresh.
+    var debugIsLoadingVideo: Bool { loadingVideoID != nil }
+    #endif
+
     /// Counter for stream refresh attempts to prevent infinite refresh loops.
     private var streamRefreshAttempts = 0
     private let maxStreamRefreshAttempts = 2

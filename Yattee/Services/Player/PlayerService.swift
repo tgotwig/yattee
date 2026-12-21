@@ -158,6 +158,11 @@ final class PlayerService {
     /// cannot tell apart.
     private var playbackGeneration = 0
 
+    /// Video whose stream the backend has loaded, which is also the video its early
+    /// EOF history belongs to. Tracked here because `state.currentVideo` can not tell:
+    /// `openVideo` sets the new video there before `play()` loads it.
+    private var loadedVideoID: VideoID?
+
     /// Current playback task - cancelled when video is closed or new video is opened.
     private var currentPlayTask: Task<Void, Never>?
 
@@ -503,6 +508,13 @@ final class PlayerService {
             // Pass EDL setting (MPV-specific: combines video+audio into single virtual file for unified caching)
             let useEDL = settingsManager?.mpvUseEDLStreams ?? true
             try await backend.load(stream: selectedStream, audioStream: selectedAudioStream, autoplay: false, useEDL: useEDL)
+
+            // An early EOF of another video must not count as a repeat for this one.
+            // A stream refresh loads the same video and keeps the history.
+            if loadedVideoID != video.id, let mpvBackend = backend as? MPVBackend {
+                mpvBackend.resetEarlyEOFHistory()
+            }
+            loadedVideoID = video.id
 
             // Check for cancellation after stream load completes
             try Task.checkCancellation()
@@ -1298,7 +1310,16 @@ final class PlayerService {
 
     /// Refreshes stream URLs and resumes playback at the specified time.
     /// Called when mid-playback failure is detected (e.g., expired stream URLs).
-    private func refreshStreamsAndResume(atTime resumeTime: TimeInterval?) async {
+    /// `generation` is the `playbackGeneration` at the time of the request: when it
+    /// changed, a newer load or a stop replaced the playback that asked for the refresh.
+    private func refreshStreamsAndResume(atTime resumeTime: TimeInterval?, generation: Int) async {
+        // A newer play() ran before this task: don't touch its video or retry budget
+        guard playbackGeneration == generation else {
+            LoggingService.shared.logPlayer("Dropping stream refresh: playback changed before it started")
+            discardEarlyEOFHistory()
+            return
+        }
+
         guard let video = state.currentVideo else {
             LoggingService.shared.logPlayerError("Cannot refresh streams: no current video")
             return
@@ -1336,6 +1357,14 @@ final class PlayerService {
         do {
             // Fetch fresh streams
             let (_, streams, captions) = try await fetchVideoStreamsAndCaptions(for: video)
+
+            // Another load (also of the same video) or a stop happened since the
+            // request: resuming would undo it with the old position.
+            guard playbackGeneration == generation else {
+                LoggingService.shared.logPlayer("Dropping stream refresh: playback changed meanwhile")
+                discardEarlyEOFHistory()
+                return
+            }
 
             guard !streams.isEmpty else {
                 throw APIError.noStreams
@@ -1381,6 +1410,13 @@ final class PlayerService {
             )
 
         } catch {
+            // The failure belongs to a playback that is gone: don't fail or warn the current one
+            guard playbackGeneration == generation else {
+                LoggingService.shared.logPlayer("Dropping failed stream refresh: playback changed meanwhile")
+                discardEarlyEOFHistory()
+                return
+            }
+
             LoggingService.shared.logPlayerError("Stream refresh failed", error: error)
 
             // If still under max attempts, the next error will trigger another refresh
@@ -1397,6 +1433,13 @@ final class PlayerService {
                 state.setPlaybackState(.failed(error))
             }
         }
+    }
+
+    /// Forgets the backend's last early EOF when its refresh was rejected or dropped.
+    /// Otherwise a later EOF near it counts as a repeat and finishes the video,
+    /// although no refresh was tried.
+    private func discardEarlyEOFHistory() {
+        (currentBackend as? MPVBackend)?.resetEarlyEOFHistory()
     }
 
     /// Finds a stream matching the preferred stream's quality, or the best available alternative.
@@ -1622,11 +1665,15 @@ final class PlayerService {
         isLoadingOnlineStreams = true
         defer { isLoadingOnlineStreams = false }
 
+        // A reload during the fetch (also of the same video) owns the streams then
+        let generation = playbackGeneration
+
         do {
             let (_, streams, captions, storyboards) = try await fetchVideoStreamsAndCaptionsAndStoryboards(for: video)
 
-            // Bail if the user moved on to another video while we were fetching
-            guard state.currentVideo?.id == video.id else { return }
+            // Bail if the user moved on to another video, or reloaded this one, while we
+            // were fetching: originalStreams is only cached for the current playback
+            guard state.currentVideo?.id == video.id, playbackGeneration == generation else { return }
 
             // Combine downloaded streams with online streams (downloaded first)
             let combined = downloadedStreams + streams
@@ -2111,10 +2158,14 @@ final class PlayerService {
 
         // Fetch full video details, streams, captions, and storyboards in a single API call
         // (for Invidious, this is a single request; for other backends, calls are made in parallel)
+        let generation = playbackGeneration
         let result = try await contentService.videoWithStreamsAndCaptionsAndStoryboards(id: video.id.videoID, instance: instance)
 
-        // Store original (unproxied) streams so we can re-apply proxy when settings change
-        self.originalStreams = result.streams
+        // Store original (unproxied) streams so we can re-apply proxy when settings change,
+        // unless another playback took over during the fetch and owns the cache now
+        if playbackGeneration == generation {
+            self.originalStreams = result.streams
+        }
 
         // Apply proxy URL rewriting for instances that support it
         let streams = await InvidiousAPI.proxyStreamsIfNeeded(result.streams, instance: instance)
@@ -2939,6 +2990,7 @@ final class PlayerService {
     private func cleanup() {
         // Whatever was playing is gone from here on
         playbackGeneration += 1
+        loadedVideoID = nil
 
         // Clean up temp subtitle files for current video
         if let currentVideo = state.currentVideo {
@@ -3135,8 +3187,20 @@ extension PlayerService: PlayerBackendDelegate {
     func backend(_ backend: any PlayerBackend, didRequestStreamRefresh atTime: TimeInterval?) {
         LoggingService.shared.logPlayer("Stream refresh requested at time: \(atTime ?? -1)")
 
+        // The request must come from the current video's stream. While a new video is
+        // opened or loading, the backend still has the previous one: refreshing would
+        // load the new video at the old video's position.
+        guard loadingVideoID == nil, let loadedVideoID, loadedVideoID == state.currentVideo?.id else {
+            LoggingService.shared.logPlayer("Ignoring stream refresh: it is not from the current video's stream")
+            discardEarlyEOFHistory()
+            return
+        }
+
+        // Captured now, not in the task: an openVideo before the task runs would
+        // otherwise hand the new video's generation to the old video's refresh
+        let generation = playbackGeneration
         Task {
-            await refreshStreamsAndResume(atTime: atTime)
+            await refreshStreamsAndResume(atTime: atTime, generation: generation)
         }
     }
 

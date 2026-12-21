@@ -2067,6 +2067,11 @@ extension MPVBackend: MPVClientDelegate {
         }
     }
 
+    /// Forgets the last early EOF, so a new video starts without a repeat from the old one.
+    func resetEarlyEOFHistory() {
+        earlyEOFDetector.reset()
+    }
+
     /// Finishes the video at EOF, or refreshes the stream when the EOF came too early.
     ///
     /// After a long pause the stream URL may have expired: mpv plays the buffered part,

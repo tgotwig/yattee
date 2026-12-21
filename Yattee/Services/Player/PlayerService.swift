@@ -506,6 +506,11 @@ final class PlayerService {
             try await backend.load(stream: selectedStream, audioStream: selectedAudioStream, autoplay: false, useEDL: useEDL)
             LoggingService.shared.logPlayer("TEMP debug: backend.load done")  // TEMP debug
 
+            // An early EOF of the previous video must not count as a repeat for this one
+            if isNewVideo, let mpvBackend = backend as? MPVBackend {
+                mpvBackend.resetEarlyEOFHistory()
+            }
+
             // Check for cancellation after stream load completes
             try Task.checkCancellation()
 

@@ -73,4 +73,16 @@ struct EarlyEOFDetectorTests {
         #expect(laterRefresh)
         #expect(detector.lastEarlyEOFPosition == 2400)
     }
+
+    @Test("After reset an early EOF at the same position refreshes again")
+    func resetForgetsLastEarlyEOF() {
+        var detector = EarlyEOFDetector()
+        let firstRefresh = detector.shouldRefresh(position: 300, duration: 1200, isLive: false)
+        detector.reset()
+        #expect(detector.lastEarlyEOFPosition == nil)
+
+        let refreshAfterReset = detector.shouldRefresh(position: 302, duration: 1200, isLive: false)
+        #expect(firstRefresh)
+        #expect(refreshAfterReset)
+    }
 }

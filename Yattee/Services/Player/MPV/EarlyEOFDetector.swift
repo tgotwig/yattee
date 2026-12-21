@@ -43,4 +43,9 @@ struct EarlyEOFDetector: Sendable {
         let repeatsLastEarlyEOF = lastEarlyEOFPosition.map { abs($0 - position) < Self.tolerance } ?? false
         return isEarly && !repeatsLastEarlyEOF
     }
+
+    /// Forgets the last early EOF, for example when another video is loaded.
+    mutating func reset() {
+        lastEarlyEOFPosition = nil
+    }
 }

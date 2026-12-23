@@ -4,6 +4,6 @@ vars:
   APP: build/Build/Products/Debug-appletvsimulator/Yattee.app
 tasks:
   default: task build && task open
-  build: xcodebuild -project Yattee.xcodeproj -scheme Yattee -configuration Debug -destination "platform=tvOS Simulator,name={{.DEVICE}}" -derivedDataPath build build
+  build: xcodebuild -project Yattee.xcodeproj -scheme Yattee -configuration Debug -destination "platform=tvOS Simulator,name={{.DEVICE}}" -derivedDataPath build GIT_COMMIT=$(git rev-parse HEAD | cut -c1-6) build
   open: xcrun simctl bootstatus "{{.DEVICE}}" -b && open "$(xcode-select -p)/../Applications/DeviceHub.app" && xcrun simctl install "{{.DEVICE}}" {{.APP}} && xcrun simctl launch "{{.DEVICE}}" stream.yattee.app
   deploy: bash scripts/deploy-appletv.sh

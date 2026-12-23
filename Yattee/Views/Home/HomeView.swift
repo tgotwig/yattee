@@ -159,6 +159,9 @@ struct HomeView: View {
 
     private var chrome: some View {
         mainContent
+        #if os(tvOS)
+        .overlay(alignment: .bottomTrailing) { DeployedCommitLabel() }
+        #endif
         #if !os(tvOS)
         .navigationTitle(String(localized: "tabs.home"))
         .navigationSubtitleIfAvailable(

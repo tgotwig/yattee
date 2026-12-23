@@ -12,6 +12,8 @@ TEAM_ID=${TEAM_ID:-35UMJLB77N}
 DEVICE=${DEVICE:-00008110-00111D6E2E86801E}
 BUNDLE_ID=${BUNDLE_ID:-com.tgotwig.yattee.local}
 ENTITLEMENTS="Yattee/Yattee-Free.entitlements"
+# Shown on the Home screen of the app.
+GIT_COMMIT=$(git -C "$ROOT" rev-parse HEAD | cut -c1-6)
 
 cleanup() {
     rm -rf "$FREE_PROJECT"
@@ -47,6 +49,7 @@ xcodebuild \
     PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
     CODE_SIGN_ENTITLEMENTS="$ENTITLEMENTS" \
     REGISTER_APP_GROUPS=NO \
+    GIT_COMMIT="$GIT_COMMIT" \
     build
 
 APP="$OUTPUT_DIR/Yattee.app"
